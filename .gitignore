@@ -1,2 +1,6 @@
-# Runtime log created by monitor.sh
-linuxops.log
+logs/
+backups/
+reports/
+*.log
+*.lock
+*.tar.gz

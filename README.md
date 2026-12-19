@@ -1,155 +1,253 @@
-# LinuxOps – Automated Server Health Monitoring & Service Recovery
+# LinuxOps – Linux Server Monitoring, Automation & Self-Healing
 
-LinuxOps is a small Bash project for Ubuntu/Debian servers. Every five minutes it checks CPU, memory, disk, Nginx, and website health, restarts Nginx once if needed, and writes timestamped logs.
+LinuxOps is a lightweight Linux automation project built using Bash scripting. It monitors server resources, checks network connectivity, automatically recovers Nginx, creates backups, generates system health reports and monitors system logs.
 
-## Project overview
-
-It uses standard Linux tools to check:
-
-- CPU, memory, and root disk (`/`) usage against simple warning thresholds.
-- Whether Nginx is running, and whether one restart recovers it.
-- Whether `HEALTH_URL` returns an HTTP 2xx response.
-- What happened, and when, in a local log file.
-
-It is intended for learning and small servers, not as a full monitoring platform.
+The project uses native Linux tools and Cron to automate routine server administration tasks.
 
 ## Features
 
-- CPU, memory, and root filesystem checks via `top`, `free`, and `df`.
-- Nginx-only recovery: one restart attempt, then a recovery check.
-- Website check via `curl` with a five-second timeout and HTTP 2xx check.
-- Timestamped logs with `INFO`, `WARNING`, and `ERROR` levels.
-- Dedicated Cron job every five minutes; `flock` prevents overlapping runs.
-- Weekly log rotation: four compressed copies kept.
-- Reinstall-safe setup: root-owned files, existing config content preserved.
+- CPU, memory and disk utilization monitoring
+- Network connectivity checks
+- Nginx service monitoring and automatic recovery
+- HTTP website availability checks
+- Automated local backups
+- Daily system health reports
+- System error and failed SSH login monitoring
+- Scheduled automation using Cron
+- Timestamped logging and log rotation
 
-## Technology stack
+## Technology Stack
 
-Bash, `top`, `awk`, `free`, `df`, `systemctl`, `curl`, `flock`, Cron, `logrotate`, and `apt-get` on an Ubuntu/Debian systemd host.
+Linux, Ubuntu, Bash, systemd, Cron, SSH, Git, Nginx, ShellCheck.
 
 ## Architecture
 
-```text
-Cron (/etc/cron.d/linuxops, every 5 minutes)
-  |
-  v
-flock -n /run/linuxops.lock  (skips overlapping runs)
-  |
-  v
-/opt/linuxops/monitor.sh ---> /opt/linuxops/config.conf
-  |-- top / free / df ------> CPU, memory, disk usage
-  |-- systemctl ------------> Nginx status; one restart if inactive
-  |-- curl -----------------> HEALTH_URL (HTTP 2xx is healthy)
-  |
-  v
-/opt/linuxops/linuxops.log <--- logrotate (separate system timer, weekly)
+```mermaid
+flowchart TD
+    A[Cron Scheduler] --> B[Resource Monitoring]
+    A --> C[Service Recovery]
+    A --> D[Backup]
+    A --> E[Health Report]
+    A --> F[Security Monitoring]
+
+    B --> G[Monitoring Logs]
+    C --> G
+    F --> G
+    D --> H[Backup Archives]
+    E --> I[Health Reports]
+    J[Logrotate] --> G
 ```
 
-## Project structure
+## Project Structure
 
 ```text
 LinuxOps/
-├── monitor.sh     # health checks, Nginx recovery, and logging
-├── config.conf    # thresholds and health check URL
-├── setup.sh       # installs packages, files, Cron job, and log rotation
-├── .gitignore     # ignores the runtime log file
-└── README.md      # project documentation
+├── scripts/
+│   ├── monitor.sh
+│   ├── recovery.sh
+│   ├── backup.sh
+│   ├── report.sh
+│   └── security.sh
+├── config.conf
+├── setup.sh
+├── .gitignore
+└── README.md
 ```
 
 ## Installation
 
-Requirements: Ubuntu/Debian with systemd, `sudo` access, and `apt` with internet access. From the project folder, run:
+Requirements:
+
+- Ubuntu Linux with systemd
+- Sudo access
+- Internet connection for package installation
 
 ```bash
+git clone https://github.com/Yashwanthtr17/LinuxOps-Automated-Server-Health-Monitoring-Service-Recovery.git
+
+cd LinuxOps-Automated-Server-Health-Monitoring-Service-Recovery
+
 sudo bash setup.sh
 ```
 
-The setup script:
+LinuxOps is installed under /opt/linuxops.
 
-1. Checks root access and systemd.
-2. Installs `nginx`, `curl`, `cron`, `logrotate`, `procps`, and `util-linux` with `apt-get`.
-3. Copies `monitor.sh` (`755`) and `config.conf` (`600`) to root-owned `/opt/linuxops` (`755`).
-4. Keeps an existing `/opt/linuxops/config.conf` on reinstall and only restores root ownership and `600` mode.
-5. Writes `/etc/cron.d/linuxops`, a dedicated five-minute Cron job using `flock`. Other Cron files are untouched.
-6. Writes `/etc/logrotate.d/linuxops`, then enables and starts `cron` and `nginx`.
+If an older single-script LinuxOps installation exists, `sudo bash setup.sh` migrates it safely. Existing `/opt/linuxops/config.conf` settings are kept, and `NETWORK_HOST=1.1.1.1` is added only if that setting is missing. `/etc/cron.d/linuxops` and `/etc/logrotate.d/linuxops` are replaced so old jobs are not duplicated. Existing logs and obsolete files in `/opt/linuxops` are left untouched; after checking the new logs under `/opt/linuxops/logs/`, archive or remove the old `/opt/linuxops/monitor.sh` and `/opt/linuxops/linuxops.log` manually if they are no longer needed.
 
 ## Configuration
 
-The installed config is `/opt/linuxops/config.conf`:
-
 ```bash
-CPU_THRESHOLD=80
-MEMORY_THRESHOLD=80
-DISK_THRESHOLD=85
-HEALTH_URL=http://localhost
+sudo nano /opt/linuxops/config.conf
 ```
 
-- `CPU_THRESHOLD`, `MEMORY_THRESHOLD`, and `DISK_THRESHOLD` must be whole numbers from `1` to `100`. Usage at or above a threshold logs a `WARNING`.
-- `HEALTH_URL` is requested for at most five seconds. Only HTTP `2xx` counts as healthy.
-- A missing or unsafe config file exits `1`; an invalid threshold or empty URL logs an `ERROR` and exits `2`.
+Default settings:
 
-Edit with `sudo nano /opt/linuxops/config.conf`; changes apply on the next run without a restart. `config.conf` is trusted Bash configuration. As root, the monitor only sources it when the file is root-owned with mode `600` and `/opt/linuxops` is root-owned with mode `755`. Do not loosen these permissions. Rerun `sudo bash setup.sh` to repair them; config contents are kept.
+| Setting | Value |
+|---|---|
+| CPU threshold | 80% |
+| Memory threshold | 80% |
+| Disk threshold | 85% |
+| Network host | 1.1.1.1 |
+| Health URL | http://localhost |
+
+The installed configuration is a trusted Bash file owned by root with mode `600` inside the root-owned `/opt/linuxops` directory. The scripts only source `/opt/linuxops/config.conf` and never load the repository copy as root. Thresholds must be whole numbers from `1` to `100`; invalid values cause `monitor.sh` to log an error and exit `1`.
 
 ## Usage
 
+Each manual command uses the same `flock` lock as Cron, so manual and scheduled runs do not overlap.
+
+Run individual scripts manually:
+
 ```bash
-sudo /opt/linuxops/monitor.sh           # run all checks now
-sudo tail -f /opt/linuxops/linuxops.log # follow the log
+sudo flock -n /run/linuxops-monitor.lock /opt/linuxops/scripts/monitor.sh
+
+sudo flock -n /run/linuxops-recovery.lock /opt/linuxops/scripts/recovery.sh
+
+sudo flock -n /run/linuxops-backup.lock /opt/linuxops/scripts/backup.sh
+
+sudo flock -n /run/linuxops-report.lock /opt/linuxops/scripts/report.sh
+
+sudo flock -n /run/linuxops-security.lock /opt/linuxops/scripts/security.sh
 ```
 
-The Cron job runs every five minutes and discards terminal output because results are written to the log. If the previous run is still active, `flock -n` skips the new one. `logrotate` rotates the log weekly and keeps four compressed copies.
+View generated files:
 
-| Exit code | Meaning |
+```bash
+sudo ls /opt/linuxops/logs
+sudo ls /opt/linuxops/backups
+sudo ls /opt/linuxops/reports
+```
+
+View monitoring logs:
+
+```bash
+sudo tail -f /opt/linuxops/logs/monitor.log
+```
+
+## Cron Automation
+
+| Task | Schedule |
 |---|---|
-| `0` | Checks completed; warnings are allowed |
-| `1` | A check failed, or the config file is missing/unsafe |
-| `2` | Configuration values are invalid or could not be loaded |
+| Resource monitoring | Every 5 minutes |
+| Nginx recovery | Every 5 minutes |
+| Security monitoring | Every hour |
+| Backup | Daily at 2 AM |
+| Health report | Daily at 8 AM |
 
-## Example logs
+View scheduled jobs:
 
-Example lines (illustration only):
+```bash
+cat /etc/cron.d/linuxops
+systemctl status cron
+```
+
+All jobs are stored in the dedicated `/etc/cron.d/linuxops` file. Reinstalling replaces this file instead of creating duplicate jobs.
+
+## Service Recovery
+
+Perform this demonstration only on a dedicated test machine.
+
+```bash
+sudo systemctl stop nginx
+
+sudo flock -n /run/linuxops-recovery.lock /opt/linuxops/scripts/recovery.sh
+
+systemctl is-active nginx
+
+curl -I http://localhost
+```
+
+The recovery script detects the stopped Nginx service, attempts one restart and checks website availability. If Nginx is already active, an unsuccessful website check logs an error without restarting Nginx.
+
+## Example Output
+
+The following is illustrative output, not actual test evidence.
 
 ```text
-2026-01-15 09:00:01 [INFO] Health check started
-2026-01-15 09:00:02 [INFO] CPU usage is 12%
-2026-01-15 09:00:02 [WARNING] Memory usage is 83% (threshold: 80%)
-2026-01-15 09:00:02 [INFO] Disk usage is 47%
-2026-01-15 09:00:02 [WARNING] Nginx is not running. Restarting Nginx once...
-2026-01-15 09:00:03 [INFO] Nginx recovered successfully
-2026-01-15 09:00:03 [INFO] HTTP check passed (200)
-2026-01-15 09:00:03 [INFO] Health check completed
+[OK] CPU usage: 15%
+[OK] Memory usage: 42%
+[OK] Disk usage: 30%
+[OK] Network host reachable
+[WARNING] Nginx is not running
+[ACTION] Restarting Nginx
+[OK] Nginx recovered successfully
+[OK] Website is accessible: HTTP 200
 ```
 
-A failed check logs `[ERROR]`, for example `HTTP check failed for http://localhost (curl error)`.
+## Script Validation
 
-## Manual testing
+```bash
+shellcheck setup.sh scripts/*.sh
+```
 
-Failure tests stop live services. Perform them only on a dedicated test machine you can safely disrupt.
+Check Bash syntax for every script individually:
 
-1. **Normal monitoring.** Run `sudo /opt/linuxops/monitor.sh; echo $?`. Expected: timestamped `INFO` lines and exit code `0`. A `WARNING` is also normal if usage is above a threshold.
-2. **Threshold warnings.** On a test machine, temporarily set `CPU_THRESHOLD=1` (or another threshold) with `sudo nano /opt/linuxops/config.conf`, run the monitor, and confirm a `WARNING` when usage is at or above `1%`. Restore your values afterwards.
-3. **Nginx failure and recovery.** On a dedicated test machine only, run `sudo systemctl stop nginx`, then `sudo /opt/linuxops/monitor.sh`, then `sudo systemctl is-active nginx`. Expected: a `WARNING`, one restart attempt, `Nginx recovered successfully`, and `active`.
-4. **HTTP health check.** Run `curl -I --max-time 5 http://localhost`; expect HTTP `2xx`. To test failure, temporarily set `HEALTH_URL=http://localhost:9`, run the monitor, and expect an HTTP `ERROR` and exit code `1`; then restore the URL.
-5. **Cron execution.** Run `cat /etc/cron.d/linuxops` and `sudo systemctl is-active cron`. Expected: the five-minute job and `active`. Watch `sudo tail -f /opt/linuxops/linuxops.log`; a new check should appear every five minutes.
-6. **Log generation.** After a run, use `sudo tail -n 12 /opt/linuxops/linuxops.log` and `sudo ls -l /opt/linuxops/linuxops.log`. Expected: timestamped lines in a root-owned file with mode `640`. Check rotation rules without rotating with `sudo logrotate -d /etc/logrotate.d/linuxops`.
+```bash
+bash -n setup.sh
+bash -n scripts/monitor.sh
+bash -n scripts/recovery.sh
+bash -n scripts/backup.sh
+bash -n scripts/report.sh
+bash -n scripts/security.sh
+```
+
+Manual testing on a disposable Ubuntu system:
+
+1. **Monitoring.** Run `sudo flock -n /run/linuxops-monitor.lock /opt/linuxops/scripts/monitor.sh` and check the exit code and `/opt/linuxops/logs/monitor.log`. Expected: timestamped CPU, memory, disk and network results, then exit code `0`. Invalid thresholds exit `1`, and failed measurements log `[ERROR]` and exit `1`. A failed ping does not necessarily mean the whole network is unavailable; the configured host may simply block ICMP.
+2. **Recovery.** On a dedicated test machine, follow the Service Recovery commands above. Expected: Nginx is restarted once and `Website is accessible: HTTP 200` appears in `/opt/linuxops/logs/recovery.log`. With Nginx already active, a failed HTTP check logs an error and exits `1` without restarting Nginx.
+3. **Backups.** Run `sudo flock -n /run/linuxops-backup.lock /opt/linuxops/scripts/backup.sh`. Expected: `[OK] Backup created` in `/opt/linuxops/logs/backup.log` and a new archive in `/opt/linuxops/backups`. Inspect an archive using `tar -tzf`, replacing the example filename with the archive that was created:
+
+   ```bash
+   sudo ls /opt/linuxops/backups
+   sudo tar -tzf /opt/linuxops/backups/nginx-YYYY-MM-DD-HHMMSS.tar.gz | head
+   ```
+
+   Backups are stored locally only. Review them periodically and remove old archives manually to prevent disk growth.
+4. **Reports.** Run `sudo flock -n /run/linuxops-report.lock /opt/linuxops/scripts/report.sh`. Expected: `Report saved: /opt/linuxops/reports/health-YYYY-MM-DD.txt` and a readable text report. If the report cannot be written, the script prints an error and exits `1`.
+5. **Security logs.** Run `sudo flock -n /run/linuxops-security.lock /opt/linuxops/scripts/security.sh` and view `/opt/linuxops/logs/security.log`. Expected: recent system errors and failed SSH login matches, or `[INFO] No matching failed SSH login attempts found`. Missing or inactive SSH service, or unavailable journal access, produces an unavailable warning, while journal command failures produce an error. No matching login failures does not prove the server is secure, and SSH monitoring is read-only.
+6. **Cron execution.** Check `cat /etc/cron.d/linuxops` and `systemctl status cron`. Expected: cron is active and the file contains the five jobs with no duplicate entries. After the scheduled times pass, check `/opt/linuxops/logs`, `/opt/linuxops/backups` and `/opt/linuxops/reports` for new files or entries.
+
+## Troubleshooting
+
+| Problem | Command |
+|---|---|
+| Nginx not running | `systemctl status nginx` |
+| Website unavailable | `curl -I http://localhost` |
+| Cron not running | `systemctl status cron` |
+| Nginx errors | `sudo journalctl -u nginx -n 20` |
+| Port conflict | `sudo ss -ltnp` |
+| Disk usage | `df -h` |
+| Memory usage | `free -h` |
 
 ## Uninstallation
 
-Remove only LinuxOps files and its scheduled job:
+Disable LinuxOps scheduled jobs and remove its log rotation configuration:
 
 ```bash
 sudo rm -f /etc/cron.d/linuxops
 sudo rm -f /etc/logrotate.d/linuxops
-sudo rm -f /run/linuxops.lock
+```
+
+Confirm that no LinuxOps scripts are still running:
+
+```bash
+pgrep -af '/opt/linuxops/scripts/'
+```
+
+Wait until the command shows no LinuxOps scripts. Preserve any required backups, reports and logs from `/opt/linuxops/backups`, `/opt/linuxops/reports` and `/opt/linuxops/logs`, then remove the installed directory:
+
+```bash
 sudo rm -rf /opt/linuxops
 ```
 
-Installed packages (`nginx`, `cron`, etc.) and running services are left alone. Other Cron and logrotate files are untouched. Remove packages or the cloned folder separately if no longer needed.
+Do not remove shared packages or stop Nginx or Cron, because other services may depend on them.
 
 ## Limitations
 
-- Five-minute schedule and one-second CPU sample can miss short spikes. High usage only logs a warning and does not free resources.
-- Nginx only, with one restart attempt per run. Configuration errors and other services are not repaired.
-- HTTP check accepts only `2xx`, does not follow redirects, and does not check page content, login, or certificate details.
-- Local log file only; there are no email alerts or dashboards. Log rotation depends on the system `logrotate` timer.
-- Requires root for setup, Cron, and service control. It is not a high-availability or full monitoring solution.
+- Designed for a single Ubuntu server.
+- Automatic recovery is restricted to Nginx.
+- Resource warnings are recorded locally.
+- Network checks depend on ICMP availability; a failed ping does not necessarily mean the server has no network connection.
+- SSH log monitoring depends on SSH and journal availability; no matching log lines does not guarantee the system is secure.
+- Backups and reports are stored locally and require periodic cleanup.
+- No external alerts or dashboards.
