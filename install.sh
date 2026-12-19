@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-#
-# LinuxOps - Installation Script
-#
-# Installs the monitoring script and configuration under /opt/linuxops,
-# enables Nginx and Cron, configures a 5-minute Cron job and log rotation.
-# Existing LinuxOps configuration is preserved when the installer is rerun.
-#
+# LinuxOps installer - installs files under /opt/linuxops, enables Nginx and Cron,
+# adds the 5-minute Cron job and log rotation, and preserves existing config.
 set -euo pipefail
 
 export LC_ALL=C
@@ -136,7 +131,6 @@ install_monitor_script() {
 
 install_configuration() {
     if [ -f "$INSTALLED_CONFIG" ]; then
-        # Keep existing settings, but enforce secure ownership and permissions.
         chown root:root "$INSTALLED_CONFIG"
         chmod 0640 "$INSTALLED_CONFIG"
         print_info "Preserved existing configuration: $INSTALLED_CONFIG (root:root, mode 0640)."
@@ -154,7 +148,6 @@ initialize_log_file() {
         install -o root -g root -m 0640 /dev/null "$INSTALLED_LOG_FILE"
     fi
 
-    # Secure an existing lock file if one is left from an earlier run.
     if [ -f "$INSTALLED_LOG_DIR/monitor.lock" ]; then
         chown root:root "$INSTALLED_LOG_DIR/monitor.lock"
         chmod 0640 "$INSTALLED_LOG_DIR/monitor.lock"
@@ -196,7 +189,6 @@ diagnose_nginx_start_failure() {
 
     print_error "Nginx failed to start, so the monitoring Cron job was not installed."
 
-    # List processes already listening on the standard HTTP/HTTPS ports.
     listeners="$(ss -ltnp 2>/dev/null | grep -E ':(80|443)[[:space:]]' || true)"
 
     if [ -n "$listeners" ]; then
@@ -241,7 +233,7 @@ install_cron_job() {
     local cron_error="$TEMP_DIR/crontab.error"
     local line
 
-    # Read the existing root crontab. Only an absent crontab is treated as empty.
+    # Treat only an absent root crontab as empty; other errors abort.
     if crontab -u root -l > "$before" 2> "$cron_error"; then
         :
     elif grep -qi 'no crontab' "$cron_error"; then
@@ -251,7 +243,7 @@ install_cron_job() {
         return 1
     fi
 
-    # Copy unrelated jobs unchanged and remove previous LinuxOps entries.
+    # Keep unrelated jobs and remove previous LinuxOps entries.
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
             "$CRON_MARKER" | "$CRON_JOB") continue ;;
@@ -275,24 +267,15 @@ install_cron_job() {
 
 display_status() {
     printf '\n'
-    print_info "LinuxOps installation completed successfully."
-    printf '\n'
-    printf 'Installed components:\n'
+    print_info "LinuxOps installed successfully."
     printf '  Monitor script : %s\n' "$INSTALLED_SCRIPT"
     printf '  Configuration  : %s\n' "$INSTALLED_CONFIG"
     printf '  Log file       : %s\n' "$INSTALLED_LOG_FILE"
     printf '  Log rotation   : %s\n' "$LOGROTATE_FILE"
-    printf '  Cron schedule  : every 5 minutes in the root crontab\n'
-    printf '  Services       : nginx and cron enabled\n'
-    printf '\n'
-    printf 'Run a health check manually (output is shown and appended to the log):\n'
-    printf '  sudo %s\n' "$INSTALLED_SCRIPT"
-    printf '\n'
-    printf 'View recent logs:\n'
-    printf '  sudo tail -n 20 %s\n' "$INSTALLED_LOG_FILE"
-    printf '\n'
-    printf 'Inspect the root Cron entries:\n'
-    printf '  sudo crontab -l\n'
+    printf '  Cron           : every 5 minutes in root crontab\n'
+    printf '\nRun manually:\n  sudo %s\n' "$INSTALLED_SCRIPT"
+    printf '\nView logs:\n  sudo tail -n 20 %s\n' "$INSTALLED_LOG_FILE"
+    printf '\nInspect Cron:\n  sudo crontab -l\n'
 }
 
 main() {
