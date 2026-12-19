@@ -1,23 +1,2 @@
-# Generated monitoring logs and lock files
-logs/*.log
-logs/*.log.*
-logs/*.lock
-logs/*.gz
-
-# Keep the logs directory in Git
-!logs/.gitkeep
-
-# Temporary files
-*.tmp
-*.temp
-*.swp
-*~
-
-# Editor and IDE settings
-.vscode/
-.idea/
-
-# Operating system files
-.DS_Store
-Thumbs.db
-desktop.ini
+# Runtime log created by monitor.sh
+linuxops.log

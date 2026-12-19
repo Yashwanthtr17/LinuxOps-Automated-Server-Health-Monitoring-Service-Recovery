@@ -1,209 +1,155 @@
 # LinuxOps – Automated Server Health Monitoring & Service Recovery
 
-LinuxOps is a small Bash project for Ubuntu servers. It monitors CPU, memory, disk, Nginx and website availability, restarts Nginx when it is inactive, and writes logs that are rotated automatically. Cron runs it every five minutes.
+LinuxOps is a small Bash project for Ubuntu/Debian servers. Every five minutes it checks CPU, memory, disk, Nginx, and website health, restarts Nginx once if needed, and writes timestamped logs.
 
-## 1. Overview
+## Project overview
 
-Each run locks itself with `flock`, loads validated settings, checks system resources, checks Nginx (restarting it once if needed), verifies the website with `curl`, and logs the result to the terminal and to `/opt/linuxops/logs/linuxops.log`.
+It uses standard Linux tools to check:
 
-## 2. Problem Statement
+- CPU, memory, and root disk (`/`) usage against simple warning thresholds.
+- Whether Nginx is running, and whether one restart recovers it.
+- Whether `HEALTH_URL` returns an HTTP 2xx response.
+- What happened, and when, in a local log file.
 
-Manual server checks are easy to forget, and a stopped Nginx service can take a website offline unnoticed. LinuxOps automates basic health checks and first-level recovery using native Linux tools.
+It is intended for learning and small servers, not as a full monitoring platform.
 
-## 3. Objectives
+## Features
 
-- Monitor CPU, memory and root disk usage against configurable limits.
-- Detect an inactive Nginx service and restart it once automatically.
-- Verify website availability after the service check.
-- Keep simple logs with rotation and prevent overlapping runs.
+- CPU, memory, and root filesystem checks via `top`, `free`, and `df`.
+- Nginx-only recovery: one restart attempt, then a recovery check.
+- Website check via `curl` with a five-second timeout and HTTP 2xx check.
+- Timestamped logs with `INFO`, `WARNING`, and `ERROR` levels.
+- Dedicated Cron job every five minutes; `flock` prevents overlapping runs.
+- Weekly log rotation: four compressed copies kept.
+- Reinstall-safe setup: root-owned files, existing config content preserved.
 
-## 4. Features
+## Technology stack
 
-- CPU, memory and disk warnings (`80%`, `80%`, `85%` defaults).
-- Nginx check with one restart attempt and status verification; recovery is restricted to Nginx.
-- HTTP 2xx health check using `curl` with configurable URL and timeout.
-- Validated `KEY=value` configuration; existing config is preserved on reinstall.
-- Timestamped logs with `INFO`, `OK`, `WARNING`, `ERROR` and `ACTION` levels.
-- `flock` overlap protection and `logrotate` log rotation.
-- Root Cron job every five minutes; reinstalling does not create duplicates.
-- Installer and confirm-first uninstaller that touch only LinuxOps-managed items.
+Bash, `top`, `awk`, `free`, `df`, `systemctl`, `curl`, `flock`, Cron, `logrotate`, and `apt-get` on an Ubuntu/Debian systemd host.
 
-## 5. Technology Stack
+## Architecture
 
-Ubuntu Linux, Bash, Nginx, systemd/`systemctl`, Cron, `curl`, `logrotate`, `flock`, `top`, `free`, `df`, `awk`, ShellCheck, Git.
-
-## 6. Architecture
-
-```mermaid
-flowchart TD
-    Cron["Cron (every 5 min)"] --> Monitor["monitor.sh"]
-    Manual["Manual run"] --> Monitor
-    Monitor --> Lock{"flock free?"}
-    Lock -- "No" --> Skip["Log warning and exit 0"]
-    Lock -- "Yes" --> Config["Load and validate thresholds.conf"]
-    Config --> Checks["CPU, memory and disk checks"]
-    Checks --> Nginx{"Nginx active?"}
-    Nginx -- "Yes" --> HTTP["curl HTTP health check"]
-    Nginx -- "No" --> Restart["Restart Nginx once and verify"]
-    Restart --> HTTP
-    HTTP --> Logs["Terminal + logs/linuxops.log"]
-    Logs --> Rotate["logrotate"]
+```text
+Cron (/etc/cron.d/linuxops, every 5 minutes)
+  |
+  v
+flock -n /run/linuxops.lock  (skips overlapping runs)
+  |
+  v
+/opt/linuxops/monitor.sh ---> /opt/linuxops/config.conf
+  |-- top / free / df ------> CPU, memory, disk usage
+  |-- systemctl ------------> Nginx status; one restart if inactive
+  |-- curl -----------------> HEALTH_URL (HTTP 2xx is healthy)
+  |
+  v
+/opt/linuxops/linuxops.log <--- logrotate (separate system timer, weekly)
 ```
 
-## 7. Project Directory Structure
+## Project structure
 
 ```text
 LinuxOps/
-├── scripts/
-│   └── monitor.sh
-├── config/
-│   └── thresholds.conf
-├── tests/
-│   └── test-monitor.sh
-├── logs/
-│   └── .gitkeep
-├── install.sh
-├── uninstall.sh
-├── .gitignore
-└── README.md
+├── monitor.sh     # health checks, Nginx recovery, and logging
+├── config.conf    # thresholds and health check URL
+├── setup.sh       # installs packages, files, Cron job, and log rotation
+├── .gitignore     # ignores the runtime log file
+└── README.md      # project documentation
 ```
 
-Installation copies the script, config and logs directory under `/opt/linuxops`, adds `/etc/logrotate.d/linuxops`, and adds the root Cron entry.
+## Installation
 
-## 8. Prerequisites
-
-- Ubuntu Linux with `systemd` (PID 1).
-- Root access through `sudo`.
-- `nginx`, `curl`, `cron`, `logrotate`, `util-linux`, `procps` and `iproute2` (installed by `install.sh` if missing).
-- ShellCheck is optional: `sudo apt-get install shellcheck`.
-
-## 9. Installation Instructions
+Requirements: Ubuntu/Debian with systemd, `sudo` access, and `apt` with internet access. From the project folder, run:
 
 ```bash
-chmod +x install.sh uninstall.sh scripts/monitor.sh tests/test-monitor.sh
-sudo ./install.sh
+sudo bash setup.sh
 ```
 
-The installer checks Ubuntu/systemd, installs missing packages with `apt`, copies files to `/opt/linuxops` with `root`-only permissions, configures log rotation, enables Cron and Nginx, and installs the Cron job.
+The setup script:
 
-- Re-running the installer preserves `/opt/linuxops/config/thresholds.conf` and does not duplicate the Cron entry.
-- If Nginx cannot start, the installer reports any process listening on port 80 or 443 and exits without stopping other services or adding the Cron job.
+1. Checks root access and systemd.
+2. Installs `nginx`, `curl`, `cron`, `logrotate`, `procps`, and `util-linux` with `apt-get`.
+3. Copies `monitor.sh` (`755`) and `config.conf` (`600`) to root-owned `/opt/linuxops` (`755`).
+4. Keeps an existing `/opt/linuxops/config.conf` on reinstall and only restores root ownership and `600` mode.
+5. Writes `/etc/cron.d/linuxops`, a dedicated five-minute Cron job using `flock`. Other Cron files are untouched.
+6. Writes `/etc/logrotate.d/linuxops`, then enables and starts `cron` and `nginx`.
 
-## 10. Configuration Instructions
+## Configuration
 
-Edit `/opt/linuxops/config/thresholds.conf` (repository copy: `config/thresholds.conf`):
+The installed config is `/opt/linuxops/config.conf`:
 
-```conf
+```bash
 CPU_THRESHOLD=80
 MEMORY_THRESHOLD=80
 DISK_THRESHOLD=85
-SERVICE_NAME=nginx
 HEALTH_URL=http://localhost
-HTTP_TIMEOUT=5
 ```
 
-- Use `KEY=value` lines only; no quotes or inline comments.
-- Thresholds must be whole numbers from 1 to 100. `HTTP_TIMEOUT` is 1 to 30.
-- `SERVICE_NAME` must be `nginx`. `HEALTH_URL` must start with `http://` or `https://`.
-- Missing or invalid settings log an error and exit with code `2`. Changes apply on the next run.
+- `CPU_THRESHOLD`, `MEMORY_THRESHOLD`, and `DISK_THRESHOLD` must be whole numbers from `1` to `100`. Usage at or above a threshold logs a `WARNING`.
+- `HEALTH_URL` is requested for at most five seconds. Only HTTP `2xx` counts as healthy.
+- A missing or unsafe config file exits `1`; an invalid threshold or empty URL logs an `ERROR` and exits `2`.
 
-## 11. Manual Execution Commands
+Edit with `sudo nano /opt/linuxops/config.conf`; changes apply on the next run without a restart. `config.conf` is trusted Bash configuration. As root, the monitor only sources it when the file is root-owned with mode `600` and `/opt/linuxops` is root-owned with mode `755`. Do not loosen these permissions. Rerun `sudo bash setup.sh` to repair them; config contents are kept.
+
+## Usage
 
 ```bash
-sudo /opt/linuxops/scripts/monitor.sh
-sudo tail -n 20 /opt/linuxops/logs/linuxops.log
-sudo crontab -l
+sudo /opt/linuxops/monitor.sh           # run all checks now
+sudo tail -f /opt/linuxops/linuxops.log # follow the log
 ```
 
-Exit codes: `0` = completed (warnings allowed), `1` = monitoring error, `2` = invalid configuration.
+The Cron job runs every five minutes and discards terminal output because results are written to the log. If the previous run is still active, `flock -n` skips the new one. `logrotate` rotates the log weekly and keeps four compressed copies.
 
-## 12. Cron Automation Explanation
-
-The installer adds this entry to root's crontab:
-
-```cron
-# LinuxOps: automated server health monitoring
-*/5 * * * * /opt/linuxops/scripts/monitor.sh >/dev/null 2>&1
-```
-
-- The script uses its own location, sets `LC_ALL=C`, and adds standard system paths for the Cron environment.
-- `flock -n` on `/opt/linuxops/logs/monitor.lock` skips a run if the previous one is still active.
-- Only previous LinuxOps Cron lines are replaced; unrelated Cron jobs are kept.
-- `/etc/logrotate.d/linuxops` rotates logs daily or above 1 MB, keeping 7 compressed copies.
-
-## 13. Example Monitoring Logs
-
-Healthy server:
-
-```text
-2026-01-01 10:00:00 [INFO] Health check started
-2026-01-01 10:00:01 [OK] CPU usage: 25%
-2026-01-01 10:00:01 [OK] Memory usage: 40%
-2026-01-01 10:00:01 [OK] Disk usage: 35%
-2026-01-01 10:00:01 [OK] Nginx service is running
-2026-01-01 10:00:01 [OK] HTTP health check passed (HTTP 200)
-2026-01-01 10:00:01 [INFO] Health check completed
-```
-
-Nginx inactive and recovered:
-
-```text
-2026-01-01 10:05:01 [ERROR] Nginx is inactive
-2026-01-01 10:05:01 [ACTION] Restarting Nginx
-2026-01-01 10:05:02 [OK] Nginx recovered successfully
-2026-01-01 10:05:02 [OK] HTTP health check passed (HTTP 200)
-2026-01-01 10:05:02 [INFO] Health check completed
-```
-
-## 14. Service Recovery Demonstration
-
-Run this only on a dedicated test machine or VM. Stopping Nginx interrupts any site it serves.
-
-```bash
-sudo systemctl stop nginx
-sudo /opt/linuxops/scripts/monitor.sh
-systemctl is-active nginx
-curl -sS -o /dev/null -w '%{http_code}\n' --max-time 5 http://localhost
-sudo tail -n 20 /opt/linuxops/logs/linuxops.log
-```
-
-The log should show `Nginx is inactive`, `Restarting Nginx`, `Nginx recovered successfully`, and `HTTP health check passed (HTTP 200)`.
-
-## 15. Testing Instructions
-
-```bash
-bash -n scripts/monitor.sh install.sh uninstall.sh tests/test-monitor.sh
-shellcheck scripts/monitor.sh install.sh uninstall.sh tests/test-monitor.sh
-bash tests/test-monitor.sh
-```
-
-The test script uses temporary mock commands for `top`, `free`, `df`, `systemctl` and `curl`. It does not stop real services, change Cron or generate system load. It covers syntax, ShellCheck, config validation, threshold warnings, normal monitoring, Nginx detection/recovery, recovery and HTTP failures, measurement failures, logging and `flock`.
-
-Expected result with ShellCheck installed: `12 passed, 0 failed, 0 skipped`. Real installation, Cron execution and Nginx recovery should be verified once on an Ubuntu machine.
-
-## 16. Troubleshooting Guide
-
-| Problem | What to check |
+| Exit code | Meaning |
 |---|---|
-| Monitor exits with code `2` | Run it manually and check `thresholds.conf` for missing keys, invalid values, quotes or inline comments. |
-| Nginx fails to start during install | Run `sudo nginx -t`, `sudo journalctl -u nginx -n 30`, and `sudo ss -ltnp` to find a port 80/443 conflict. Fix it and rerun `sudo ./install.sh`. |
-| Nginx recovery failed | Run `sudo systemctl status nginx` and check Nginx configuration/logs. Only one restart is attempted per run. |
-| HTTP health check failed | Run `curl -v --max-time 5 http://localhost`; confirm `HEALTH_URL`, Nginx status and a 2xx response. |
-| Run skipped by lock | Another monitor run is active. Check with `pgrep -af monitor.sh`. |
-| Cron does not run | Check `sudo systemctl status cron`, `sudo crontab -l`, and run the monitor manually. |
-| Logs are not rotating | Test with `sudo logrotate -d /etc/logrotate.d/linuxops` and check `/opt/linuxops/logs`. |
+| `0` | Checks completed; warnings are allowed |
+| `1` | A check failed, or the config file is missing/unsafe |
+| `2` | Configuration values are invalid or could not be loaded |
 
-## 17. Uninstallation Instructions
+## Example logs
 
-```bash
-sudo ./uninstall.sh
+Example lines (illustration only):
+
+```text
+2026-01-15 09:00:01 [INFO] Health check started
+2026-01-15 09:00:02 [INFO] CPU usage is 12%
+2026-01-15 09:00:02 [WARNING] Memory usage is 83% (threshold: 80%)
+2026-01-15 09:00:02 [INFO] Disk usage is 47%
+2026-01-15 09:00:02 [WARNING] Nginx is not running. Restarting Nginx once...
+2026-01-15 09:00:03 [INFO] Nginx recovered successfully
+2026-01-15 09:00:03 [INFO] HTTP check passed (200)
+2026-01-15 09:00:03 [INFO] Health check completed
 ```
 
-The uninstaller asks for confirmation, then removes only the LinuxOps Cron lines, `/etc/logrotate.d/linuxops` and `/opt/linuxops`. Nginx, Cron, logrotate, installed packages and unrelated Cron jobs are left untouched.
+A failed check logs `[ERROR]`, for example `HTTP check failed for http://localhost (curl error)`.
 
-## 18. Current Limitations
+## Manual testing
 
-- Checks run every five minutes and CPU uses a one-second `top` sample, so short spikes can be missed.
-- Supports Ubuntu with systemd and monitors only Nginx, the root filesystem `/`, and HTTP 2xx responses (no redirects or authentication).
-- Recovery is limited to one Nginx restart; it does not fix configuration problems.
-- No email or dashboard alerts; results are stored only in the local log file.
+Failure tests stop live services. Perform them only on a dedicated test machine you can safely disrupt.
+
+1. **Normal monitoring.** Run `sudo /opt/linuxops/monitor.sh; echo $?`. Expected: timestamped `INFO` lines and exit code `0`. A `WARNING` is also normal if usage is above a threshold.
+2. **Threshold warnings.** On a test machine, temporarily set `CPU_THRESHOLD=1` (or another threshold) with `sudo nano /opt/linuxops/config.conf`, run the monitor, and confirm a `WARNING` when usage is at or above `1%`. Restore your values afterwards.
+3. **Nginx failure and recovery.** On a dedicated test machine only, run `sudo systemctl stop nginx`, then `sudo /opt/linuxops/monitor.sh`, then `sudo systemctl is-active nginx`. Expected: a `WARNING`, one restart attempt, `Nginx recovered successfully`, and `active`.
+4. **HTTP health check.** Run `curl -I --max-time 5 http://localhost`; expect HTTP `2xx`. To test failure, temporarily set `HEALTH_URL=http://localhost:9`, run the monitor, and expect an HTTP `ERROR` and exit code `1`; then restore the URL.
+5. **Cron execution.** Run `cat /etc/cron.d/linuxops` and `sudo systemctl is-active cron`. Expected: the five-minute job and `active`. Watch `sudo tail -f /opt/linuxops/linuxops.log`; a new check should appear every five minutes.
+6. **Log generation.** After a run, use `sudo tail -n 12 /opt/linuxops/linuxops.log` and `sudo ls -l /opt/linuxops/linuxops.log`. Expected: timestamped lines in a root-owned file with mode `640`. Check rotation rules without rotating with `sudo logrotate -d /etc/logrotate.d/linuxops`.
+
+## Uninstallation
+
+Remove only LinuxOps files and its scheduled job:
+
+```bash
+sudo rm -f /etc/cron.d/linuxops
+sudo rm -f /etc/logrotate.d/linuxops
+sudo rm -f /run/linuxops.lock
+sudo rm -rf /opt/linuxops
+```
+
+Installed packages (`nginx`, `cron`, etc.) and running services are left alone. Other Cron and logrotate files are untouched. Remove packages or the cloned folder separately if no longer needed.
+
+## Limitations
+
+- Five-minute schedule and one-second CPU sample can miss short spikes. High usage only logs a warning and does not free resources.
+- Nginx only, with one restart attempt per run. Configuration errors and other services are not repaired.
+- HTTP check accepts only `2xx`, does not follow redirects, and does not check page content, login, or certificate details.
+- Local log file only; there are no email alerts or dashboards. Log rotation depends on the system `logrotate` timer.
+- Requires root for setup, Cron, and service control. It is not a high-availability or full monitoring solution.
