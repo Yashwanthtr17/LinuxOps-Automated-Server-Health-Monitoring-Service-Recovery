@@ -30,8 +30,9 @@ flowchart TD
     A --> E[Health Report]
     A --> F[Security Monitoring]
 
-    B --> G[Monitoring Logs]
+    B --> G[Event Logs]
     C --> G
+    D --> G
     F --> G
     D --> H[Backup Archives]
     E --> I[Health Reports]
@@ -72,7 +73,7 @@ sudo bash setup.sh
 
 LinuxOps is installed under /opt/linuxops.
 
-If an older single-script LinuxOps installation exists, `sudo bash setup.sh` migrates it safely. Existing `/opt/linuxops/config.conf` settings are kept, and `NETWORK_HOST=1.1.1.1` is added only if that setting is missing. `/etc/cron.d/linuxops` and `/etc/logrotate.d/linuxops` are replaced so old jobs are not duplicated. Existing logs and obsolete files in `/opt/linuxops` are left untouched; after checking the new logs under `/opt/linuxops/logs/`, archive or remove the old `/opt/linuxops/monitor.sh` and `/opt/linuxops/linuxops.log` manually if they are no longer needed.
+If an older LinuxOps installation exists, `sudo bash setup.sh` keeps existing `/opt/linuxops/config.conf` settings and adds `NETWORK_HOST=1.1.1.1` only if that setting is missing. It replaces `/etc/cron.d/linuxops` and `/etc/logrotate.d/linuxops` with the current versions. Existing logs and obsolete files under `/opt/linuxops` are left untouched; after checking the new logs under `/opt/linuxops/logs/`, archive or remove the old `/opt/linuxops/monitor.sh` and `/opt/linuxops/linuxops.log` manually if they are no longer needed. Older root crontab entries are not removed automatically; see Removing obsolete Cron entries from older installations below.
 
 ## Configuration
 
@@ -141,7 +142,29 @@ cat /etc/cron.d/linuxops
 systemctl status cron
 ```
 
-All jobs are stored in the dedicated `/etc/cron.d/linuxops` file. Reinstalling replaces this file instead of creating duplicate jobs.
+All jobs are stored in the dedicated `/etc/cron.d/linuxops` file. Reinstalling replaces this file instead of creating duplicate jobs. Older installations may also have left a LinuxOps job in root's crontab; remove it manually as described below.
+
+### Removing obsolete Cron entries from older installations
+
+Older LinuxOps releases sometimes installed a job in root's crontab instead of `/etc/cron.d/linuxops`. `setup.sh` does not edit root's crontab, so check for and remove those entries manually without affecting unrelated jobs.
+
+Identify possible LinuxOps entries:
+
+```bash
+sudo crontab -l
+sudo grep -RIni 'linuxops' /etc/crontab /etc/cron.d 2>/dev/null
+```
+
+Look for a comment such as `# LinuxOps: automated server health monitoring` or a job that runs `/opt/linuxops/scripts/monitor.sh` or another `/opt/linuxops` script. The current `/etc/cron.d/linuxops` file is managed by `setup.sh` and should not be edited by hand.
+
+Remove only the obsolete LinuxOps comment and job lines from the file where they appear. For root's crontab, run `sudo crontab -e`, delete those specific lines and save; keep every unrelated job. If an older entry is in another cron file, edit only that file and remove only the LinuxOps lines.
+
+Verify the remaining entries:
+
+```bash
+sudo crontab -l
+cat /etc/cron.d/linuxops
+```
 
 ## Service Recovery
 
@@ -193,19 +216,14 @@ bash -n scripts/security.sh
 
 Manual testing on a disposable Ubuntu system:
 
-1. **Monitoring.** Run `sudo flock -n /run/linuxops-monitor.lock /opt/linuxops/scripts/monitor.sh` and check the exit code and `/opt/linuxops/logs/monitor.log`. Expected: timestamped CPU, memory, disk and network results, then exit code `0`. Invalid thresholds exit `1`, and failed measurements log `[ERROR]` and exit `1`. A failed ping does not necessarily mean the whole network is unavailable; the configured host may simply block ICMP.
-2. **Recovery.** On a dedicated test machine, follow the Service Recovery commands above. Expected: Nginx is restarted once and `Website is accessible: HTTP 200` appears in `/opt/linuxops/logs/recovery.log`. With Nginx already active, a failed HTTP check logs an error and exits `1` without restarting Nginx.
-3. **Backups.** Run `sudo flock -n /run/linuxops-backup.lock /opt/linuxops/scripts/backup.sh`. Expected: `[OK] Backup created` in `/opt/linuxops/logs/backup.log` and a new archive in `/opt/linuxops/backups`. Inspect an archive using `tar -tzf`, replacing the example filename with the archive that was created:
-
-   ```bash
-   sudo ls /opt/linuxops/backups
-   sudo tar -tzf /opt/linuxops/backups/nginx-YYYY-MM-DD-HHMMSS.tar.gz | head
-   ```
-
-   Backups are stored locally only. Review them periodically and remove old archives manually to prevent disk growth.
-4. **Reports.** Run `sudo flock -n /run/linuxops-report.lock /opt/linuxops/scripts/report.sh`. Expected: `Report saved: /opt/linuxops/reports/health-YYYY-MM-DD.txt` and a readable text report. If the report cannot be written, the script prints an error and exits `1`.
-5. **Security logs.** Run `sudo flock -n /run/linuxops-security.lock /opt/linuxops/scripts/security.sh` and view `/opt/linuxops/logs/security.log`. Expected: recent system errors and failed SSH login matches, or `[INFO] No matching failed SSH login attempts found`. Missing or inactive SSH service, or unavailable journal access, produces an unavailable warning, while journal command failures produce an error. No matching login failures does not prove the server is secure, and SSH monitoring is read-only.
-6. **Cron execution.** Check `cat /etc/cron.d/linuxops` and `systemctl status cron`. Expected: cron is active and the file contains the five jobs with no duplicate entries. After the scheduled times pass, check `/opt/linuxops/logs`, `/opt/linuxops/backups` and `/opt/linuxops/reports` for new files or entries.
+| Test | Command | Expected result |
+|---|---|---|
+| Monitoring | `sudo flock -n /run/linuxops-monitor.lock /opt/linuxops/scripts/monitor.sh` | Timestamped CPU, memory, disk and network results in `/opt/linuxops/logs/monitor.log`; exit `0`. Invalid thresholds or failed measurements log `[ERROR]` and exit `1`; a failed ping may just mean ICMP is blocked. |
+| Recovery | On a test machine: `sudo systemctl stop nginx`, then `sudo flock -n /run/linuxops-recovery.lock /opt/linuxops/scripts/recovery.sh` | Nginx restarts once and `Website is accessible: HTTP 200` is logged. If Nginx is active but the HTTP check fails, an error is logged and the script exits `1` without restarting Nginx. |
+| Backups | `sudo flock -n /run/linuxops-backup.lock /opt/linuxops/scripts/backup.sh` | `[OK] Backup created` in `/opt/linuxops/logs/backup.log` and a new archive in `/opt/linuxops/backups`; inspect it with `sudo tar -tzf <archive>`. |
+| Reports | `sudo flock -n /run/linuxops-report.lock /opt/linuxops/scripts/report.sh` | `Report saved: /opt/linuxops/reports/health-YYYY-MM-DD.txt` and a readable report. Command or write failures print an error and exit `1`; inactive SSH is shown as a status. |
+| Security logs | `sudo flock -n /run/linuxops-security.lock /opt/linuxops/scripts/security.sh` | Recent system errors and failed SSH login matches, or `[INFO] No matching failed SSH login attempts found`, in `/opt/linuxops/logs/security.log`. Journal command failures log `[ERROR]` and exit `1`; inactive SSH logs a warning. |
+| Cron execution | `cat /etc/cron.d/linuxops` and `systemctl status cron` | Cron is active and the file contains the five jobs once; scheduled runs create new logs, backups and reports. |
 
 ## Troubleshooting
 
@@ -227,6 +245,8 @@ Disable LinuxOps scheduled jobs and remove its log rotation configuration:
 sudo rm -f /etc/cron.d/linuxops
 sudo rm -f /etc/logrotate.d/linuxops
 ```
+
+If you upgraded from a release that installed a LinuxOps job in root's crontab, remove that obsolete entry manually as described in Removing obsolete Cron entries from older installations.
 
 Confirm that no LinuxOps scripts are still running:
 

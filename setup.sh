@@ -98,6 +98,17 @@ else
         "$PROJECT_DIR/config.conf" "$APP_DIR/config.conf"
 fi
 
+# Start and verify Cron and Nginx before installing the scheduled jobs.
+if ! systemctl enable --now cron; then
+    echo "Cron failed to start. Check: systemctl status cron" >&2
+    exit 1
+fi
+
+if ! systemctl enable --now nginx; then
+    echo "Nginx failed to start. Check: systemctl status nginx" >&2
+    exit 1
+fi
+
 # Install scheduled jobs in a dedicated file to avoid duplicates.
 cat > /etc/cron.d/linuxops <<'EOF'
 SHELL=/bin/bash
@@ -127,14 +138,6 @@ EOF
 
 chown root:root /etc/logrotate.d/linuxops
 chmod 644 /etc/logrotate.d/linuxops
-
-# Enable Cron and report Nginx startup failures.
-systemctl enable --now cron
-
-if ! systemctl enable --now nginx; then
-    echo "Nginx failed to start. Check: systemctl status nginx" >&2
-    exit 1
-fi
 
 echo "LinuxOps installed successfully."
 echo "Installation directory: /opt/linuxops"
