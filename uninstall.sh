@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-#
-# LinuxOps - Uninstallation Script
-#
-# Removes only LinuxOps-managed items after confirmation:
-#   - the LinuxOps root Cron entry (other Cron jobs are preserved)
-#   - /etc/logrotate.d/linuxops
-#   - /opt/linuxops (monitor script, configuration and logs)
-# Nginx, Cron, logrotate and installed packages are left untouched.
-#
+# LinuxOps uninstaller - removes only LinuxOps files, logrotate config and Cron lines.
 set -euo pipefail
 
 export LC_ALL=C
@@ -81,7 +73,7 @@ remove_cron_job() {
         return 1
     fi
 
-    # Keep every unrelated line exactly as it was.
+    # Keep every unrelated line.
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
             "$CRON_MARKER" | "$CRON_JOB")
@@ -137,10 +129,8 @@ main() {
     require_root
 
     printf 'LinuxOps uninstallation\n\n'
-    print_info "The following LinuxOps-managed items will be removed:"
-    printf '  - LinuxOps root Cron job (all other Cron jobs are kept)\n'
-    printf '  - %s\n' "$LOGROTATE_FILE"
-    printf '  - %s (monitor script, configuration and logs)\n\n' "$INSTALL_DIR"
+    print_info "Removing the LinuxOps root Cron job (other Cron jobs are kept),"
+    print_info "$LOGROTATE_FILE and $INSTALL_DIR."
     print_info "Nginx, Cron, logrotate and installed packages will NOT be removed."
 
     if ! confirm_uninstall; then
